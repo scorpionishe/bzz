@@ -24,11 +24,9 @@ const (
 	macBackspace = 0x33
 	macReturn    = 0x24
 	macEnter     = 0x4C // numpad enter
-	macX         = 0x07 // X key
 	macC         = 0x08 // C key
 	macV         = 0x09 // V key
 
-	kCGEventFlagMaskShift = 1 << 17
 	// Flags worth preserving on a re-sent Enter: the four modifiers plus the
 	// numeric-pad bit that distinguishes keypad Enter. Everything else
 	// (non-coalesced, caps lock state) is left to the event source.
@@ -942,13 +940,34 @@ func main() {
 		}
 	})
 
-	// Parse the manual-convert hotkey from config (default cmd+shift+x).
-	hotkeyCode, hotkeyMods, hkOK := parseHotkey(cfg.Hotkey)
-	if !hkOK {
-		log.Printf("invalid hotkey %q, falling back to cmd+shift+x", cfg.Hotkey)
-		hotkeyCode, hotkeyMods = macX, kCGEventFlagMaskCommand|kCGEventFlagMaskShift
+	hotkeyName := cfg.Hotkey
+	hotkey, ok := parseHotkey(hotkeyName)
+	if !ok || (hotkey.modifierOnly && runtime.GOOS != "darwin") {
+		log.Printf("unsupported hotkey %q, falling back to cmd+shift+x", hotkeyName)
+		hotkeyName = "cmd+shift+x"
+		hotkey, _ = parseHotkey(hotkeyName)
 	}
-	log.Printf("Manual convert hotkey: %q (keycode=0x%02X mods=0x%X)", cfg.Hotkey, hotkeyCode, hotkeyMods)
+	log.Printf("Manual convert hotkey: %q", hotkeyName)
+	convert := func() {
+		log.Printf("Manual convert hotkey (%s)", hotkeyName)
+		// Prefer the word under construction. When the buffer is empty,
+		// convertSelection also handles undo of the last automatic correction.
+		if pending, codes, flipOrig := buf.FlushFlipped(); pending != "" {
+			// Claim the buffer before starting the goroutine so fast typing queues for replay.
+			atomic.StoreInt32(&replacing, 1)
+			go convertPendingWord(buf, pending, codes, flipOrig)
+		} else {
+			go convertSelection(detector, buf)
+		}
+	}
+	var onHyperTap func()
+	if hotkey.modifierOnly {
+		onHyperTap = func() {
+			if cfg.Enabled && isTrayEnabled() && atomic.LoadInt32(&replacing) == 0 {
+				convert()
+			}
+		}
+	}
 
 	// Set up key event handler — called synchronously from CGEventTap
 	onKeyEvent = func(keycode uint16, char rune, flags int64) bool {
@@ -956,32 +975,9 @@ func main() {
 			return false
 		}
 
-		// Manual convert selected text (killer feature) — configurable hotkey.
-		// Exact modifier match (flags&modAll == hotkeyMods) so e.g. a bare F18
-		// fires only with no modifiers held.
-		if keycode == hotkeyCode && (flags&modAll) == hotkeyMods {
-			log.Printf("Manual convert hotkey (%s)", cfg.Hotkey)
-			// Punto-style: if a word is being typed (buffer non-empty), convert
-			// THAT last word in place with backspaces — reliable in every app.
-			// The buffer then holds the flipped word (marked as flipped), so
-			// a later space can't re-fire auto-correction on stale letters,
-			// and a second press flips it back.
-			//
-			// Otherwise (word already finished by a space, buffer empty), read the
-			// real selection via the Accessibility API and convert it. Whole-line
-			// grabs from an empty-selection Cmd+C (VSCode) are rejected inside
-			// convertSelection. When nothing is selected either, a bare press
-			// reverts the last auto-conversion (the Cmd+Z replacement) — or
-			// no-ops if there is none.
-			if pending, codes, flipOrig := buf.FlushFlipped(); pending != "" {
-				// Taken here, not in the goroutine: a key typed before it
-				// starts must queue for replay, not land in the buffer.
-				atomic.StoreInt32(&replacing, 1)
-				go convertPendingWord(buf, pending, codes, flipOrig)
-			} else {
-				go convertSelection(detector, buf)
-			}
-			return true // suppress the hotkey
+		if hotkey.matchesKey(keycode, flags) {
+			convert()
+			return true
 		}
 
 		// Any other key clears the revert window (user moved on). Cmd+Z is NOT
@@ -1144,7 +1140,7 @@ func main() {
 	}
 
 	// Start keyboard hook
-	err = startHook()
+	err = startHook(onHyperTap)
 	if err != nil {
 		log.Fatalf("Hook error: %v", err)
 	}

@@ -14,28 +14,34 @@ package main
 #define BZZ_USERDATA 0x627a7a
 
 // goKeyCallback returns 1 to suppress the event, 0 to pass through.
-// isSynthetic is 1 when the event carries our user-data stamp (our own
-// backspace/retype/replay), 0 for a real user keystroke.
-extern int goKeyCallback(int64_t keycode, UniChar character, int64_t flags, int isSynthetic);
+extern int goKeyCallback(int64_t keycode, UniChar character, int64_t flags);
+extern void goHyperEvent(uint32_t type, uint16_t keycode, int64_t flags);
+
+static CFMachPortRef activeTap;
+static bool watchesHyper;
 
 static CGEventRef eventCallback(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *refcon) {
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
-        CGEventTapEnable((CFMachPortRef)refcon, true);
+        if (watchesHyper) goHyperEvent(type, 0, 0);
+        if (activeTap) CGEventTapEnable(activeTap, true);
         return event;
     }
 
-    if (type != kCGEventKeyDown) return event;
-
-    CGKeyCode keycode = (CGKeyCode)CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
+    if (CGEventGetIntegerValueField(event, kCGEventSourceUserData) == BZZ_USERDATA) return event;
+    CGKeyCode keycode = 0;
+    if (type == kCGEventFlagsChanged || type == kCGEventKeyDown || type == kCGEventKeyUp) {
+        keycode = (CGKeyCode)CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
+    }
     CGEventFlags flags = CGEventGetFlags(event);
-    int isSynthetic = (CGEventGetIntegerValueField(event, kCGEventSourceUserData) == BZZ_USERDATA) ? 1 : 0;
+    if (watchesHyper) goHyperEvent(type, keycode, (int64_t)flags);
+    if (type != kCGEventKeyDown) return event;
 
     UniChar chars[4];
     UniCharCount len = 0;
     CGEventKeyboardGetUnicodeString(event, 4, &len, chars);
     UniChar ch = (len > 0) ? chars[0] : 0;
 
-    int suppress = goKeyCallback((int64_t)keycode, ch, (int64_t)flags, isSynthetic);
+    int suppress = goKeyCallback((int64_t)keycode, ch, (int64_t)flags);
     if (suppress) return NULL;
     return event;
 }
@@ -49,9 +55,16 @@ static void promptAccessibility(void) {
     AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)opts);
 }
 
-static CFMachPortRef createTap(void) {
-    CGEventMask mask = (1 << kCGEventKeyDown);
-    CFMachPortRef tap = CGEventTapCreate(
+static CFMachPortRef createTap(bool hyper) {
+    watchesHyper = hyper;
+    CGEventMask mask = CGEventMaskBit(kCGEventKeyDown);
+    if (hyper) {
+        mask |= CGEventMaskBit(kCGEventFlagsChanged) | CGEventMaskBit(kCGEventKeyUp) |
+                CGEventMaskBit(kCGEventLeftMouseDown) | CGEventMaskBit(kCGEventRightMouseDown) |
+                CGEventMaskBit(kCGEventOtherMouseDown) | CGEventMaskBit(kCGEventScrollWheel) |
+                CGEventMaskBit(NX_SYSDEFINED);
+    }
+    activeTap = CGEventTapCreate(
         kCGSessionEventTap,
         kCGHeadInsertEventTap,
         kCGEventTapOptionDefault,
@@ -59,7 +72,7 @@ static CFMachPortRef createTap(void) {
         eventCallback,
         NULL
     );
-    return tap;
+    return activeTap;
 }
 
 static int isTapNull(CFMachPortRef p) { return p == NULL; }
@@ -68,8 +81,8 @@ import "C"
 
 import (
 	"errors"
+	"runtime"
 	"sync/atomic"
-	"time"
 )
 
 const (
@@ -80,14 +93,29 @@ const (
 // Returns true to suppress the event.
 var onKeyEvent func(keycode uint16, char rune, flags int64) bool
 
-//export goKeyCallback
-func goKeyCallback(keycode C.int64_t, character C.UniChar, flags C.int64_t, isSynthetic C.int) C.int {
-	// Our own synthetic events (backspace/retype/replay) always pass through and
-	// are never fed to the buffer — they carry the BZZ_USERDATA stamp.
-	if isSynthetic != 0 {
-		return 0
-	}
+// Only the event tap's run-loop thread mutates the gesture state.
+var hyperGesture hyperTap
+var onHyperRelease func()
 
+//export goHyperEvent
+func goHyperEvent(kind C.uint32_t, keycode C.uint16_t, flags C.int64_t) {
+	switch kind {
+	case C.kCGEventFlagsChanged:
+		extra := keycode == C.kVK_CapsLock || keycode == C.kVK_Function || flags&C.kCGEventFlagMaskSecondaryFn != 0
+		if hyperGesture.flags(int64(flags), extra) && onHyperRelease != nil {
+			onHyperRelease()
+		}
+	case C.kCGEventKeyDown, C.kCGEventKeyUp:
+		hyperGesture.key(uint16(keycode), kind == C.kCGEventKeyDown)
+	case C.kCGEventTapDisabledByTimeout, C.kCGEventTapDisabledByUserInput:
+		hyperGesture = hyperTap{}
+	default:
+		hyperGesture.interrupt()
+	}
+}
+
+//export goKeyCallback
+func goKeyCallback(keycode C.int64_t, character C.UniChar, flags C.int64_t) C.int {
 	// A real keystroke arriving while a replace is in flight: suppress it now and
 	// queue it for replay once the replace finishes. This stops the user's fast
 	// typing from interleaving with our synthetic backspace+retype.
@@ -104,27 +132,30 @@ func goKeyCallback(keycode C.int64_t, character C.UniChar, flags C.int64_t, isSy
 	return 0
 }
 
-func startHook() error {
+func startHook(onHyperTap func()) error {
 	if !bool(C.checkAccessibility()) {
 		C.promptAccessibility()
 		return errors.New("grant Accessibility in System Settings > Privacy & Security > Accessibility, then restart")
 	}
 
-	tap := C.createTap()
+	onHyperRelease = onHyperTap
+	tap := C.createTap(C.bool(onHyperTap != nil))
 	if C.isTapNull(tap) != 0 {
 		return errors.New("failed to create event tap")
 	}
 
 	src := C.CFMachPortCreateRunLoopSource(C.kCFAllocatorDefault, tap, 0)
 
+	ready := make(chan struct{})
 	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
 		rl := C.CFRunLoopGetCurrent()
 		C.CFRunLoopAddSource(rl, src, C.kCFRunLoopCommonModes)
 		C.CGEventTapEnable(tap, C.bool(true))
+		close(ready)
 		C.CFRunLoopRun()
 	}()
-
-	// Give the run loop a moment to start
-	time.Sleep(50 * time.Millisecond)
+	<-ready
 	return nil
 }

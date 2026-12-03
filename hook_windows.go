@@ -60,7 +60,7 @@ var onKeyEvent func(keycode uint16, char rune, flags int64) bool
 // Windows key event masks (placeholder for compat with macOS code)
 const kCGEventFlagMaskCommand = 0
 
-func startHook() error {
+func startHook(_ func()) error {
 	go func() {
 		callback := syscall.NewCallback(func(nCode int, wParam uintptr, lParam uintptr) uintptr {
 			if nCode >= 0 && wParam == WM_KEYDOWN {

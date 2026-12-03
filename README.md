@@ -290,7 +290,7 @@ Edit `~/Library/Application Support/Bzz/config.yaml`:
 enabled: true                    # Enable/disable the app
 primary_language: ru             # Primary language (ru or en)
 min_word_length: 2               # Minimum word length to check
-hotkey: f18                      # Manual-convert hotkey (default; needs Karabiner Caps→f18, else use cmd+shift+x)
+hotkey: f18                      # Manual conversion. On macOS use ctrl+option+shift+command for Hyper.
 switch_layout: false             # true = also switch the macOS input source on a correction, auto or hotkey (Punto "switch" mode)
 context_aware: true              # recent-word context + impossible-in-English combo detection (e.g. "ddj" → "вво")
 learn: true                      # adaptive learning from manual hotkey flips (personal rules)
@@ -303,12 +303,12 @@ excluded_apps:                   # Apps where Bzz is disabled (substring match o
 `switch_layout`, `context_aware` and `spellcheck` are also toggled from the tray settings, and
 the tray's "Не исправлять: <app>" item adds/removes the frontmost app here.
 
-`hotkey` (this fork) sets the manual selection-convert shortcut. It accepts
-modifier combos (`cmd+shift+x`, `ctrl+space`) or a single key (`f18`).
-Mapping it to a dedicated key like `f18` — emitted from a Caps Lock tap via
-Karabiner — avoids the stray character/modifier leaks of `cmd+shift+x`.
-
-Changes take effect immediately — no restart needed.
+`hotkey` sets the manual conversion shortcut. On macOS, use
+`ctrl+option+shift+command` (or `hyper`) to convert a word or selection when
+you release all four modifiers. You can press them by hand or send them from a
+remapped keyboard key. Using another key with Hyper leaves that shortcut available.
+A single key (`f18`) and shortcuts with a key (`cmd+shift+x`, `ctrl+space`) are
+also supported. Restart Bzz after editing the hotkey in the configuration file.
 
 ## Architecture
 
@@ -706,7 +706,7 @@ bzz -spell "колличество ресайз"   # решение по сло�
 enabled: true              # Включено/отключено
 primary_language: ru       # Основной язык (ru или en)
 min_word_length: 2         # Минимальная длина слова
-hotkey: f18                # Хоткей ручной конвертации (дефолт; нужен Karabiner Caps→f18, иначе cmd+shift+x)
+hotkey: f18                # Ручная конвертация. Для Hyper в macOS укажи ctrl+option+shift+command.
 switch_layout: false       # true = переключать системную раскладку при коррекции, авто и хоткеем (режим Punto "switch")
 context_aware: true        # контекст предыдущих слов + невозможные для английского сочетания ("ddj" → "вво")
 learn: true                # режим обучения на ручных конвертациях (персональные правила)
@@ -721,10 +721,12 @@ excluded_apps:             # Приложения, где отключено (п
 "Не исправлять: <приложение>" для быстрого добавления текущего приложения в
 исключения. Справочник аббревиатур конвертит, например, `n.l.` → `т.д.`.
 
-`hotkey` (этот форк) — комбо (`cmd+shift+x`, `ctrl+space`) или одиночная
-клавиша (`f18`). Если повесить на отдельную клавишу вроде `f18` (её эмитит
-тап Caps Lock через Karabiner), уходят протечки буквы/модификаторов от
-`cmd+shift+x`.
+`hotkey` задаёт сочетание для ручной конвертации. В macOS можно указать
+`ctrl+option+shift+command` или `hyper`. Нажми четыре модификатора и отпусти их,
+чтобы исправить текущее слово или выделение. Сочетание работает при нажатии
+вручную и при отправке одной переназначенной клавишей. Если вместе с Hyper
+нажать другую клавишу, сработает её обычный шорткат. Поддерживаются также
+`f18`, `cmd+shift+x` и `ctrl+space`. После правки хоткея в файле перезапусти Bzz.
 
 ### Проблемы и решения
 
