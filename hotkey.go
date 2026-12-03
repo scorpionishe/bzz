@@ -34,10 +34,24 @@ var hotkeyKeycodes = map[string]uint16{
 	"escape": 0x35, "esc": 0x35, "delete": 0x33,
 }
 
-// parseHotkey parses a string like "cmd+shift+x", "ctrl+space" or "f18" into a
-// keycode plus an exact modifier mask. Modifier aliases: cmd/command,
-// ctrl/control, opt/option/alt, shift. Returns ok=false on an unknown key.
-func parseHotkey(s string) (keycode uint16, mods int64, ok bool) {
+type manualHotkey struct {
+	keycode      uint16
+	mods         int64
+	modifierOnly bool
+}
+
+func (h manualHotkey) matchesKey(keycode uint16, flags int64) bool {
+	return !h.modifierOnly && h.keycode == keycode && flags&modAll == h.mods
+}
+
+// "hyper" and its four modifiers written out mean a tap on the whole chord.
+// With an ordinary key, the shortcut still fires on key-down.
+func parseHotkey(s string) (manualHotkey, bool) {
+	if strings.EqualFold(strings.TrimSpace(s), "hyper") {
+		return manualHotkey{mods: modAll, modifierOnly: true}, true
+	}
+	var h manualHotkey
+	hasKey := false
 	for _, raw := range strings.Split(strings.ToLower(strings.TrimSpace(s)), "+") {
 		p := strings.TrimSpace(raw)
 		if p == "" {
@@ -45,21 +59,69 @@ func parseHotkey(s string) (keycode uint16, mods int64, ok bool) {
 		}
 		switch p {
 		case "cmd", "command", "meta", "super":
-			mods |= flagCommand
+			h.mods |= flagCommand
 		case "shift":
-			mods |= flagShift
+			h.mods |= flagShift
 		case "ctrl", "control":
-			mods |= flagControl
+			h.mods |= flagControl
 		case "opt", "option", "alt":
-			mods |= flagAlt
+			h.mods |= flagAlt
 		default:
 			kc, found := hotkeyKeycodes[p]
 			if !found {
-				return 0, 0, false
+				return manualHotkey{}, false
 			}
-			keycode = kc
-			ok = true
+			h.keycode = kc
+			hasKey = true
 		}
 	}
-	return keycode, mods, ok
+	h.modifierOnly = !hasKey && h.mods == modAll
+	return h, hasKey || h.modifierOnly
+}
+
+// Quartz reports the four modifiers in one or several flagsChanged events.
+// Run the action only after the last release, so a held Hyper remains usable.
+type hyperTap struct {
+	mods     int64
+	complete bool
+	used     bool
+	heldKeys map[uint16]bool
+}
+
+func (t *hyperTap) key(code uint16, down bool) {
+	if down {
+		if t.heldKeys == nil {
+			t.heldKeys = make(map[uint16]bool)
+		}
+		t.heldKeys[code] = true
+	} else {
+		delete(t.heldKeys, code)
+	}
+	t.interrupt()
+}
+
+func (t *hyperTap) interrupt() {
+	if t.mods != 0 {
+		t.used = true
+	}
+}
+
+func (t *hyperTap) flags(flags int64, extraModifier bool) bool {
+	previous := t.mods
+	t.mods = flags & modAll
+	if t.mods == 0 {
+		fire := t.complete && !t.used && !extraModifier
+		t.complete, t.used = false, false
+		return fire
+	}
+	if previous == 0 {
+		t.used = len(t.heldKeys) != 0
+	}
+	if extraModifier || t.complete && t.mods&^previous != 0 {
+		t.used = true
+	}
+	if t.mods == modAll {
+		t.complete = true
+	}
+	return false
 }

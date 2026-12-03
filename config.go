@@ -14,8 +14,7 @@ type Config struct {
 	MinWordLength   int      `yaml:"min_word_length"`
 	ExcludedApps    []string `yaml:"excluded_apps"`
 	// Hotkey for manual selection conversion. Examples: "cmd+shift+x",
-	// "ctrl+space", "f18". A single dedicated key like f18 (synthesized from a
-	// Caps Lock tap via Karabiner) avoids modifier/character leaks.
+	// "ctrl+space", "f18", or "hyper" for a tap of all four modifiers on macOS.
 	Hotkey string `yaml:"hotkey"`
 	// SwitchLayout, when true, also switches the macOS system input source to
 	// match a correction (classic Punto "switch" mode). Default false keeps Bzz
