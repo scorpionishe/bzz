@@ -99,3 +99,33 @@ func TestHyperWithOtherInput(t *testing.T) {
 		})
 	}
 }
+
+func TestHyperRecoversAfterLostKeyUp(t *testing.T) {
+	physicallyDown := map[uint16]bool{0x30: true}
+	g := hyperTap{
+		isKeyDown: func(code uint16) bool { return physicallyDown[code] },
+	}
+
+	// While the key is genuinely still held, a chord must not fire.
+	g.key(0x30, true)
+	if g.flags(modAll, false) || g.flags(0, false) {
+		t.Fatal("fired while key was still physically down")
+	}
+
+	// Simulate a lost KeyUp (e.g. keyboard mode/layer switch): OS reports key up,
+	// but no kCGEventKeyUp ever arrives.
+	physicallyDown[0x30] = false
+	if g.flags(modAll, false) || !g.flags(0, false) {
+		t.Fatal("did not recover after stale heldKey was pruned")
+	}
+	if len(g.heldKeys) != 0 {
+		t.Fatalf("stale key remained in heldKeys: %v", g.heldKeys)
+	}
+
+	// reset() must clear held keys while keeping isKeyDown attached.
+	g.key(0x30, true)
+	g.reset()
+	if len(g.heldKeys) != 0 || g.isKeyDown == nil {
+		t.Fatalf("reset lost state invariant: held=%v isKeyDown=%v", g.heldKeys, g.isKeyDown != nil)
+	}
+}

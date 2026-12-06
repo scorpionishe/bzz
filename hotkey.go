@@ -82,10 +82,29 @@ func parseHotkey(s string) (manualHotkey, bool) {
 // Quartz reports the four modifiers in one or several flagsChanged events.
 // Run the action only after the last release, so a held Hyper remains usable.
 type hyperTap struct {
-	mods     int64
-	complete bool
-	used     bool
-	heldKeys map[uint16]bool
+	mods      int64
+	complete  bool
+	used      bool
+	heldKeys  map[uint16]bool
+	isKeyDown func(uint16) bool
+}
+
+func (t *hyperTap) reset() {
+	t.mods = 0
+	t.complete = false
+	t.used = false
+	clear(t.heldKeys)
+}
+
+func (t *hyperTap) pruneHeld() {
+	if t.isKeyDown == nil || len(t.heldKeys) == 0 {
+		return
+	}
+	for code := range t.heldKeys {
+		if !t.isKeyDown(code) {
+			delete(t.heldKeys, code)
+		}
+	}
 }
 
 func (t *hyperTap) key(code uint16, down bool) {
@@ -115,6 +134,7 @@ func (t *hyperTap) flags(flags int64, extraModifier bool) bool {
 		return fire
 	}
 	if previous == 0 {
+		t.pruneHeld()
 		t.used = len(t.heldKeys) != 0
 	}
 	if extraModifier || t.complete && t.mods&^previous != 0 {

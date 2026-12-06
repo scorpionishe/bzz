@@ -76,6 +76,10 @@ static CFMachPortRef createTap(bool hyper) {
 }
 
 static int isTapNull(CFMachPortRef p) { return p == NULL; }
+
+static bool isKeyDown(uint16_t keycode) {
+    return CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, (CGKeyCode)keycode);
+}
 */
 import "C"
 
@@ -94,7 +98,11 @@ const (
 var onKeyEvent func(keycode uint16, char rune, flags int64) bool
 
 // Only the event tap's run-loop thread mutates the gesture state.
-var hyperGesture hyperTap
+var hyperGesture = hyperTap{
+	isKeyDown: func(code uint16) bool {
+		return bool(C.isKeyDown(C.uint16_t(code)))
+	},
+}
 var onHyperRelease func()
 
 //export goHyperEvent
@@ -108,7 +116,7 @@ func goHyperEvent(kind C.uint32_t, keycode C.uint16_t, flags C.int64_t) {
 	case C.kCGEventKeyDown, C.kCGEventKeyUp:
 		hyperGesture.key(uint16(keycode), kind == C.kCGEventKeyDown)
 	case C.kCGEventTapDisabledByTimeout, C.kCGEventTapDisabledByUserInput:
-		hyperGesture = hyperTap{}
+		hyperGesture.reset()
 	default:
 		hyperGesture.interrupt()
 	}
