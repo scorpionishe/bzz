@@ -91,7 +91,16 @@ import (
 
 const (
 	kCGEventFlagMaskCommand = 1 << 20
+	// Highest real macOS virtual keycode (kVK_UpArrow in HIToolbox/Events.h).
+	// Keycode 0x7F is Apple's power/synthetic sentinel: macOS and some external
+	// keyboards (e.g. Wobkey Fn+Tab) emit KeyDown(0x7F) with no KeyUp, leaving
+	// CGEventSourceKeyState(0x7F) stuck true until sleep or reboot.
+	maxMacKeycode = 0x7E
 )
+
+func isTrackableMacKey(keycode uint16) bool {
+	return keycode <= maxMacKeycode
+}
 
 // onKeyEvent is set by main() — called synchronously from CGEventTap callback.
 // Returns true to suppress the event.
@@ -114,7 +123,9 @@ func goHyperEvent(kind C.uint32_t, keycode C.uint16_t, flags C.int64_t) {
 			onHyperRelease()
 		}
 	case C.kCGEventKeyDown, C.kCGEventKeyUp:
-		hyperGesture.key(uint16(keycode), kind == C.kCGEventKeyDown)
+		if isTrackableMacKey(uint16(keycode)) {
+			hyperGesture.key(uint16(keycode), kind == C.kCGEventKeyDown)
+		}
 	case C.kCGEventTapDisabledByTimeout, C.kCGEventTapDisabledByUserInput:
 		hyperGesture.reset()
 	default:
